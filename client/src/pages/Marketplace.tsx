@@ -2,60 +2,97 @@ import { useState } from "react";
 import Navbar from "@/components/Navbar";
 import EventCard from "@/components/EventCard";
 import SwapRequestModal from "@/components/SwapRequestModal";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
+import { getAuthHeaders } from "@/lib/auth";
+import { useToast } from "@/hooks/use-toast";
+
+type SwappableSlot = {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+  status: "SWAPPABLE";
+  ownerName: string;
+  userId: string;
+};
+
+type UserSlot = {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+};
 
 export default function Marketplace() {
   const [swapModalOpen, setSwapModalOpen] = useState(false);
-  const [selectedSlot, setSelectedSlot] = useState<any>(null);
+  const [selectedSlot, setSelectedSlot] = useState<SwappableSlot | null>(null);
+  const { toast } = useToast();
 
-  const mockAvailableSlots = [
-    {
-      id: '1',
-      title: 'Focus Block',
-      startTime: '2025-11-08T14:00:00',
-      endTime: '2025-11-08T15:00:00',
-      status: 'SWAPPABLE' as const,
-      ownerName: 'Alice Johnson',
+  const { data: availableSlots = [], isLoading } = useQuery<SwappableSlot[]>({
+    queryKey: ["/api/swappable-slots"],
+    queryFn: async () => {
+      const res = await fetch("/api/swappable-slots", {
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch slots");
+      return res.json();
     },
-    {
-      id: '2',
-      title: 'Code Review',
-      startTime: '2025-11-09T11:00:00',
-      endTime: '2025-11-09T12:00:00',
-      status: 'SWAPPABLE' as const,
-      ownerName: 'Bob Smith',
-    },
-    {
-      id: '3',
-      title: 'Design Sprint',
-      startTime: '2025-11-10T10:00:00',
-      endTime: '2025-11-10T12:00:00',
-      status: 'SWAPPABLE' as const,
-      ownerName: 'Carol White',
-    },
-  ];
+  });
 
-  const mockUserSlots = [
-    {
-      id: 'u1',
-      title: 'Team Meeting',
-      startTime: '2025-11-05T10:00:00',
-      endTime: '2025-11-05T11:00:00',
+  const { data: userEvents = [] } = useQuery<UserSlot[]>({
+    queryKey: ["/api/events"],
+    queryFn: async () => {
+      const res = await fetch("/api/events", {
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch events");
+      return res.json();
     },
-    {
-      id: 'u2',
-      title: 'Workshop',
-      startTime: '2025-11-06T14:00:00',
-      endTime: '2025-11-06T16:00:00',
-    },
-  ];
+  });
 
-  const handleRequestSwap = (slot: any) => {
+  const userSwappableSlots = userEvents.filter((event: any) => event.status === "SWAPPABLE");
+
+  const swapRequestMutation = useMutation({
+    mutationFn: async ({ mySlotId, theirSlotId }: { mySlotId: string; theirSlotId: string }) => {
+      const res = await fetch("/api/swap-request", {
+        method: "POST",
+        headers: {
+          ...getAuthHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ mySlotId, theirSlotId }),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to create swap request");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/swappable-slots"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/events"] });
+      toast({
+        title: "Request Sent",
+        description: "Your swap request has been sent",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleRequestSwap = (slot: SwappableSlot) => {
     setSelectedSlot(slot);
     setSwapModalOpen(true);
   };
 
   const handleSwapSubmit = (mySlotId: string, theirSlotId: string) => {
-    console.log('Swap request:', { mySlotId, theirSlotId });
+    swapRequestMutation.mutate({ mySlotId, theirSlotId });
   };
 
   return (
@@ -69,13 +106,15 @@ export default function Marketplace() {
           </p>
         </div>
 
-        {mockAvailableSlots.length === 0 ? (
+        {isLoading ? (
+          <p className="text-center text-muted-foreground py-16">Loading slots...</p>
+        ) : availableSlots.length === 0 ? (
           <div className="text-center py-16">
             <p className="text-muted-foreground">No swappable slots available at the moment</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {mockAvailableSlots.map((slot) => (
+            {availableSlots.map((slot) => (
               <EventCard
                 key={slot.id}
                 {...slot}
@@ -91,7 +130,7 @@ export default function Marketplace() {
         open={swapModalOpen}
         onOpenChange={setSwapModalOpen}
         targetSlot={selectedSlot}
-        userSlots={mockUserSlots}
+        userSlots={userSwappableSlots}
         onSubmit={handleSwapSubmit}
       />
     </div>

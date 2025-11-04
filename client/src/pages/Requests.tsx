@@ -3,48 +3,90 @@ import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 import { Button } from "@/components/ui/button";
 import { ArrowRightLeft, Clock, User } from "lucide-react";
 import { format } from "date-fns";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
+import { getAuthHeaders } from "@/lib/auth";
+import { useToast } from "@/hooks/use-toast";
+
+type SwapRequest = {
+  id: string;
+  requesterName?: string;
+  recipientName?: string;
+  requesterSlot: {
+    title: string;
+    startTime: string;
+    endTime: string;
+  };
+  recipientSlot: {
+    title: string;
+    startTime: string;
+    endTime: string;
+  };
+};
 
 export default function Requests() {
-  const mockIncomingRequests = [
-    {
-      id: '1',
-      requesterName: 'Alice Johnson',
-      theirSlot: {
-        title: 'Focus Block',
-        startTime: '2025-11-08T14:00:00',
-        endTime: '2025-11-08T15:00:00',
-      },
-      mySlot: {
-        title: 'Team Meeting',
-        startTime: '2025-11-05T10:00:00',
-        endTime: '2025-11-05T11:00:00',
-      },
-    },
-  ];
+  const { toast } = useToast();
 
-  const mockOutgoingRequests = [
-    {
-      id: '2',
-      recipientName: 'Bob Smith',
-      theirSlot: {
-        title: 'Code Review',
-        startTime: '2025-11-09T11:00:00',
-        endTime: '2025-11-09T12:00:00',
-      },
-      mySlot: {
-        title: 'Workshop',
-        startTime: '2025-11-06T14:00:00',
-        endTime: '2025-11-06T16:00:00',
-      },
+  const { data: incomingRequests = [], isLoading: loadingIncoming } = useQuery<SwapRequest[]>({
+    queryKey: ["/api/swap-requests/incoming"],
+    queryFn: async () => {
+      const res = await fetch("/api/swap-requests/incoming", {
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch incoming requests");
+      return res.json();
     },
-  ];
+  });
+
+  const { data: outgoingRequests = [], isLoading: loadingOutgoing } = useQuery<SwapRequest[]>({
+    queryKey: ["/api/swap-requests/outgoing"],
+    queryFn: async () => {
+      const res = await fetch("/api/swap-requests/outgoing", {
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch outgoing requests");
+      return res.json();
+    },
+  });
+
+  const respondMutation = useMutation({
+    mutationFn: async ({ requestId, accepted }: { requestId: string; accepted: boolean }) => {
+      const res = await fetch(`/api/swap-response/${requestId}`, {
+        method: "POST",
+        headers: {
+          ...getAuthHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ accepted }),
+      });
+      if (!res.ok) throw new Error("Failed to respond to swap request");
+      return res.json();
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/swap-requests/incoming"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/events"] });
+      toast({
+        title: variables.accepted ? "Swap Accepted" : "Swap Rejected",
+        description: variables.accepted
+          ? "The swap has been completed"
+          : "The swap request has been rejected",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to respond to swap request",
+        variant: "destructive",
+      });
+    },
+  });
 
   const handleAccept = (id: string) => {
-    console.log('Accept swap:', id);
+    respondMutation.mutate({ requestId: id, accepted: true });
   };
 
   const handleReject = (id: string) => {
-    console.log('Reject swap:', id);
+    respondMutation.mutate({ requestId: id, accepted: false });
   };
 
   const formatTime = (dateStr: string) => {
@@ -61,13 +103,15 @@ export default function Requests() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <div>
             <h2 className="text-lg font-medium mb-4">Incoming Requests</h2>
-            {mockIncomingRequests.length === 0 ? (
+            {loadingIncoming ? (
+              <p className="text-sm text-muted-foreground text-center py-8">Loading...</p>
+            ) : incomingRequests.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">
                 No incoming requests
               </p>
             ) : (
               <div className="space-y-4">
-                {mockIncomingRequests.map((request) => (
+                {incomingRequests.map((request) => (
                   <Card key={request.id} data-testid={`card-incoming-${request.id}`}>
                     <CardHeader className="pb-3">
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -80,11 +124,11 @@ export default function Requests() {
                         <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">
                           Their Slot
                         </div>
-                        <div className="font-medium">{request.theirSlot.title}</div>
+                        <div className="font-medium">{request.requesterSlot.title}</div>
                         <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1 font-mono">
                           <Clock className="w-3 h-3" />
-                          {formatTime(request.theirSlot.startTime)} -{" "}
-                          {format(new Date(request.theirSlot.endTime), "h:mm a")}
+                          {formatTime(request.requesterSlot.startTime)} -{" "}
+                          {format(new Date(request.requesterSlot.endTime), "h:mm a")}
                         </div>
                       </div>
                       <div className="flex justify-center">
@@ -94,11 +138,11 @@ export default function Requests() {
                         <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">
                           Your Slot
                         </div>
-                        <div className="font-medium">{request.mySlot.title}</div>
+                        <div className="font-medium">{request.recipientSlot.title}</div>
                         <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1 font-mono">
                           <Clock className="w-3 h-3" />
-                          {formatTime(request.mySlot.startTime)} -{" "}
-                          {format(new Date(request.mySlot.endTime), "h:mm a")}
+                          {formatTime(request.recipientSlot.startTime)} -{" "}
+                          {format(new Date(request.recipientSlot.endTime), "h:mm a")}
                         </div>
                       </div>
                     </CardContent>
@@ -129,13 +173,15 @@ export default function Requests() {
 
           <div>
             <h2 className="text-lg font-medium mb-4">Outgoing Requests</h2>
-            {mockOutgoingRequests.length === 0 ? (
+            {loadingOutgoing ? (
+              <p className="text-sm text-muted-foreground text-center py-8">Loading...</p>
+            ) : outgoingRequests.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">
                 No outgoing requests
               </p>
             ) : (
               <div className="space-y-4">
-                {mockOutgoingRequests.map((request) => (
+                {outgoingRequests.map((request) => (
                   <Card key={request.id} data-testid={`card-outgoing-${request.id}`}>
                     <CardHeader className="pb-3">
                       <div className="flex items-center justify-between">
@@ -153,11 +199,11 @@ export default function Requests() {
                         <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">
                           Your Offer
                         </div>
-                        <div className="font-medium">{request.mySlot.title}</div>
+                        <div className="font-medium">{request.requesterSlot.title}</div>
                         <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1 font-mono">
                           <Clock className="w-3 h-3" />
-                          {formatTime(request.mySlot.startTime)} -{" "}
-                          {format(new Date(request.mySlot.endTime), "h:mm a")}
+                          {formatTime(request.requesterSlot.startTime)} -{" "}
+                          {format(new Date(request.requesterSlot.endTime), "h:mm a")}
                         </div>
                       </div>
                       <div className="flex justify-center">
@@ -167,11 +213,11 @@ export default function Requests() {
                         <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">
                           Requested Slot
                         </div>
-                        <div className="font-medium">{request.theirSlot.title}</div>
+                        <div className="font-medium">{request.recipientSlot.title}</div>
                         <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1 font-mono">
                           <Clock className="w-3 h-3" />
-                          {formatTime(request.theirSlot.startTime)} -{" "}
-                          {format(new Date(request.theirSlot.endTime), "h:mm a")}
+                          {formatTime(request.recipientSlot.startTime)} -{" "}
+                          {format(new Date(request.recipientSlot.endTime), "h:mm a")}
                         </div>
                       </div>
                     </CardContent>

@@ -2,6 +2,7 @@ import { Link, useLocation } from "wouter";
 import { Calendar, LogOut, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
+import { useAuth } from "@/lib/auth";
 
 export default function Navbar() {
   const [location] = useLocation();
@@ -18,8 +19,10 @@ export default function Navbar() {
     console.log('Dark mode toggled');
   };
 
+  const { logout } = useAuth();
+
   const handleLogout = () => {
-    console.log('Logout triggered');
+    logout();
   };
 
   const navLinks = [

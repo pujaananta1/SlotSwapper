@@ -5,15 +5,47 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Calendar } from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { useMutation } from "@tanstack/react-query";
+import { useToast } from "@/hooks/use-toast";
 
 export default function SignUp() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const { login } = useAuth();
+  const { toast } = useToast();
+
+  const signupMutation = useMutation({
+    mutationFn: async (data: { name: string; email: string; password: string }) => {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Sign up failed");
+      }
+      
+      return await res.json();
+    },
+    onSuccess: (data) => {
+      login(data.token, data.user);
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Sign Up Failed",
+        description: error.message || "An error occurred",
+        variant: "destructive",
+      });
+    },
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    console.log('Sign up submitted:', { name, email, password });
+    signupMutation.mutate({ name, email, password });
   };
 
   return (
@@ -69,8 +101,13 @@ export default function SignUp() {
                 data-testid="input-password"
               />
             </div>
-            <Button type="submit" className="w-full" data-testid="button-signup">
-              Create Account
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={signupMutation.isPending}
+              data-testid="button-signup"
+            >
+              {signupMutation.isPending ? "Creating account..." : "Create Account"}
             </Button>
           </form>
         </CardContent>
